@@ -1,0 +1,68 @@
+{
+  "name": "edge-prompter",
+  "productName": "EdgePrompter 提词便签",
+  "version": "1.2.0",
+  "description": "置顶透明、贴边收纳、Markdown 提词便签",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.js",
+    "watch": "node scripts/build.js --watch",
+    "start": "node scripts/build.js && electron .",
+    "make-icon": "node scripts/make-icon.js",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/lang-markdown": "^6.3.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/search": "^6.5.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@lezer/highlight": "^1.2.0",
+    "electron": "^37.0.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.0",
+    "markdown-it": "^14.1.0",
+    "markdown-it-task-lists": "^2.1.1"
+  },
+  "author": "disarturia-stack",
+  "license": "MIT",
+  "build": {
+    "appId": "com.edgeprompter.app",
+    "productName": "EdgePrompter",
+    "copyright": "Copyright © 2026 disarturia-stack",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "lib/**/*",
+      "app/**/*"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "EdgePrompter-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "EdgePrompter",
+      "uninstallDisplayName": "EdgePrompter 提词便签"
+    }
+  }
+}

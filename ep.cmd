@@ -1,0 +1,3 @@
+@echo off
+rem EdgePrompter CLI wrapper:  ep status / ep list / ep create ...
+node "%~dp0scripts\ep.mjs" %*
