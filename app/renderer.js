@@ -7,6 +7,7 @@ import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
+import { deriveTitle } from '../lib/derive-title.js';
 
 const api = window.edgeNotes;
 
@@ -155,30 +156,6 @@ function hexToRgb(hex) {
 
 function luminance(rgb) {
   return (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
-}
-
-function deriveTitle(text) {
-  if (!text) return '';
-  const lines = text.split(/\r?\n/);
-  for (const line of lines) {
-    const h = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
-    if (h) return stripMd(h[1]).slice(0, 28);
-  }
-  for (const line of lines) {
-    const s = line.trim();
-    if (s && !/^([-*_]\s*){3,}$/.test(s)) return stripMd(s).slice(0, 28);
-  }
-  return '';
-}
-
-function stripMd(s) {
-  return String(s)
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_~>#]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function applyVisual() {
@@ -353,7 +330,7 @@ function setMode(nextMode, notifyMain = true) {
     editorEl.hidden = true;
     previewEl.hidden = false;
     renderPreview();
-    member_focusOut();
+    syncEditingFromFocus();
   }
   if (notifyMain) api.setMode(mode);
 }
@@ -366,12 +343,11 @@ function event_setEditing(v) {
     api.setEditing(v);
   }
 }
-function member_focusOut() {
+function syncEditingFromFocus() {
   // keep editing true if focus is in findbar / settings / menu / editor
   setTimeout(() => {
     const a = document.activeElement;
-    const inside = !!(a && a.closest && a.closest('#editor, #findbar, #settings, #more-menu'));
-    event_setEditing(inside);
+    event_setEditing(!!(a && a.closest && a.closest('#editor, #findbar, #settings, #more-menu')));
   }, 0);
 }
 
@@ -698,9 +674,7 @@ function syncControls() {
   setOpacity.value = Math.round(note.opacity * 100);
   setOpacityVal.textContent = `${Math.round(note.opacity * 100)}%`;
   setBg.value = note.bgColor;
-  swatchesEl.querySelectorAll('.swatch').forEach((el) => {
-    el.classList.toggle('active', el.dataset.color.toLowerCase() === String(note.bgColor).toLowerCase());
-  });
+  buildSwatchesActive();
   textModeEl.querySelectorAll('.seg-btn').forEach((el) => {
     el.classList.toggle('active', el.dataset.v === (note.textMode || 'auto'));
   });
@@ -1040,13 +1014,7 @@ function wireGlobal() {
       event_setEditing(true);
     }
   });
-  document.addEventListener('focusout', () => {
-    setTimeout(() => {
-      const a = document.activeElement;
-      const inside = !!(a && a.closest && a.closest('#editor, #findbar, #settings, #more-menu'));
-      event_setEditing(inside);
-    }, 0);
-  });
+  document.addEventListener('focusout', syncEditingFromFocus);
 
   // context menu for input/copy/paste
   document.addEventListener('contextmenu', (e) => {

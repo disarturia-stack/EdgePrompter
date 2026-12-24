@@ -11,6 +11,8 @@ const options = {
   format: 'iife',
   target: 'chrome120',
   sourcemap: false,
+  minify: true,
+  charset: 'utf8',
   logLevel: 'info',
 };
 

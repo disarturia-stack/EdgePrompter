@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { serializeNote, parseFrontmatter } = require('./lib/note-format');
+const { deriveTitle } = require('./lib/derive-title');
 const { createApiServer } = require('./lib/api-server');
 
 // ---------------------------------------------------------------------------
@@ -17,6 +18,8 @@ const MIN_W = 280;
 const MIN_H = 180;
 const POLL_MS = 70;
 const COLLAPSE_DELAY = 450;
+const EDGES = ['left', 'right', 'top', 'bottom'];
+const isSideEdge = (edge) => edge === 'left' || edge === 'right';
 
 app.setName('EdgePrompter');
 const BASE_DIR = process.env.EP_BASE_DIR
@@ -61,26 +64,6 @@ function hashText(text) {
 
 function isValidNoteId(id) {
   return typeof id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(id);
-}
-
-function deriveTitleFromContent(text) {
-  if (!text) return '';
-  const strip = (x) => String(x)
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_~>#]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  for (const line of String(text).split(/\r?\n/)) {
-    const h = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
-    if (h) return strip(h[1]).slice(0, 28);
-  }
-  for (const line of String(text).split(/\r?\n/)) {
-    const t = line.trim();
-    if (t && !/^([-*_]\s*){3,}$/.test(t)) return strip(t).slice(0, 28);
-  }
-  return '';
 }
 
 function saveNote(note) {
@@ -140,7 +123,7 @@ function loadNotes() {
       const id = metaId || (isValidNoteId(base) ? base : crypto.randomUUID());
       if (notes.has(id)) continue;
       const title = (meta && typeof meta.title === 'string' && meta.title.trim())
-        || deriveTitleFromContent(content) || base || '未命名便签';
+        || deriveTitle(content) || base || '未命名便签';
       const note = normalizeNote({ ...(meta || {}), id, title, content });
       if (!meta || base !== id) {
         // plain Markdown dropped into the folder, or filename doesn't match id: adopt & canonicalise
@@ -186,7 +169,7 @@ function applyExternalFileUpdate(note, meta, content, fullPath, filename) {
   const prev = { edge: note.edge, dockOffset: note.dockOffset, width: note.width, height: note.height, x: note.x, y: note.y };
   if (typeof meta.title === 'string' && meta.title.trim()) note.title = meta.title.trim().slice(0, 60);
   note.content = typeof content === 'string' ? content : note.content;
-  if ('edge' in meta) note.edge = ['left', 'right', 'top', 'bottom'].includes(meta.edge) ? meta.edge : null;
+  if ('edge' in meta) note.edge = EDGES.includes(meta.edge) ? meta.edge : null;
   if (Number.isFinite(num(meta.dockOffset))) note.dockOffset = num(meta.dockOffset);
   if (Number.isFinite(num(meta.width))) note.width = clampNum(meta.width, MIN_W, 2400, note.width);
   if (Number.isFinite(num(meta.height))) note.height = clampNum(meta.height, MIN_H, 2400, note.height);
@@ -250,7 +233,7 @@ function scanNotesDir() {
       const metaId = meta && isValidNoteId(meta.id) && !notes.has(String(meta.id)) ? String(meta.id) : null;
       const id = metaId || crypto.randomUUID();
       const title = (meta && typeof meta.title === 'string' && meta.title.trim())
-        || deriveTitleFromContent(content) || base || '未命名便签';
+        || deriveTitle(content) || base || '未命名便签';
       const noteNew = normalizeNote({ ...(meta || {}), id, title, content });
       noteNew._savedHash = null;
       notes.set(id, noteNew);
@@ -303,7 +286,7 @@ function normalizeNote(raw) {
   const wa = (primary || displays[0]).workArea;
   const width = clampNum(raw.width, MIN_W, 2400, 460);
   const height = clampNum(raw.height, MIN_H, 2400, 420);
-  const edge = ['left', 'right', 'top', 'bottom'].includes(raw.edge) ? raw.edge : null;
+  const edge = EDGES.includes(raw.edge) ? raw.edge : null;
   return {
     id: String(raw.id),
     title: raw.title || '未命名便签',
@@ -393,7 +376,7 @@ function handleRect(note) {
   const eb = expandedBounds(note);
   const disp = displayForBounds(eb);
   const wa = disp.workArea;
-  const len = Math.min(HANDLE_LEN, note.edge === 'left' || note.edge === 'right' ? eb.height : eb.width);
+  const len = Math.min(HANDLE_LEN, isSideEdge(note.edge) ? eb.height : eb.width);
   if (note.edge === 'left') {
     return { x: wa.x, y: eb.y, width: TAB + 2, height: len };
   }
@@ -465,14 +448,17 @@ function applyGeometry(note) {
   win.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.max(1, Math.round(b.width)), height: Math.max(1, Math.round(b.height)) });
 }
 
-function broadcast(note) {
-  const win = note.win;
-  if (!win || win.isDestroyed()) return;
-  const payload = {
+// Single source of truth for the state payload sent to the renderer (push + pull).
+function statePayload(note) {
+  return {
     note: {
       id: note.id,
       title: note.title,
       content: note.content,
+      x: note.x,
+      y: note.y,
+      width: note.width,
+      height: note.height,
       edge: note.edge,
       autoHide: note.autoHide,
       pinned: note.pinned,
@@ -491,7 +477,12 @@ function broadcast(note) {
     apiEnabled: !!(apiInstance && apiInstance.isRunning()),
     apiPort: apiPort,
   };
-  win.webContents.send('state', payload);
+}
+
+function broadcast(note) {
+  const win = note.win;
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send('state', statePayload(note));
 }
 
 function setIgnore(note, ignore) {
@@ -859,7 +850,7 @@ function finishDrag(note) {
     bottom: wa.y + wa.height - cursor.y,
   };
   const score = {};
-  for (const edge of ['left', 'right', 'top', 'bottom']) {
+  for (const edge of EDGES) {
     const wNear = dW[edge] >= -SNAP * 2 && dW[edge] <= SNAP;
     const cNear = dC[edge] >= -SNAP * 2 && dC[edge] <= SNAP;
     if (wNear || cNear) {
@@ -875,14 +866,14 @@ function finishDrag(note) {
 
   if (bestDist !== Infinity) {
     note.edge = bestEdge;
-    note.dockOffset = bestEdge === 'left' || bestEdge === 'right' ? bounds.y : bounds.x;
+    note.dockOffset = isSideEdge(bestEdge) ? bounds.y : bounds.x;
     note.autoHide = true;
     note.pinned = false;
     note.expanded = true;
     note.width = Math.min(bounds.width, wa.width);
     note.height = Math.min(bounds.height, wa.height);
     const eb = expandedBounds(note);
-    note.dockOffset = bestEdge === 'left' || bestEdge === 'right' ? eb.y : eb.x;
+    note.dockOffset = isSideEdge(bestEdge) ? eb.y : eb.x;
     note.width = eb.width;
     note.height = eb.height;
     animateBounds(note.win, eb);
@@ -916,9 +907,9 @@ function finishResize(note) {
     // keep docked; realign to edge and clamp offset
     note.width = b.width;
     note.height = b.height;
-    note.dockOffset = note.edge === 'left' || note.edge === 'right' ? b.y : b.x;
+    note.dockOffset = isSideEdge(note.edge) ? b.y : b.x;
     const eb = expandedBounds(note);
-    note.dockOffset = note.edge === 'left' || note.edge === 'right' ? eb.y : eb.x;
+    note.dockOffset = isSideEdge(note.edge) ? eb.y : eb.x;
     note.win.setBounds({ x: Math.round(eb.x), y: Math.round(eb.y), width: Math.round(eb.width), height: Math.round(eb.height) });
   } else {
     note.x = b.x;
@@ -974,16 +965,16 @@ function updateNoteFields(note, patch) {
 
 function dockNote(note, edge) {
   if (!note || !note.win || note.win.isDestroyed()) return false;
-  if (!['left', 'right', 'top', 'bottom'].includes(edge)) return false;
+  if (!EDGES.includes(edge)) return false;
   const b = note.edge ? expandedBounds(note) : note.win.getBounds();
   const disp = displayForBounds(b);
   const wa = disp.workArea;
   note.width = Math.min(note.width, wa.width);
   note.height = Math.min(note.height, wa.height);
   note.edge = edge;
-  note.dockOffset = edge === 'left' || edge === 'right' ? b.y : b.x;
+  note.dockOffset = isSideEdge(edge) ? b.y : b.x;
   const eb = expandedBounds(note);
-  note.dockOffset = edge === 'left' || edge === 'right' ? eb.y : eb.x;
+  note.dockOffset = isSideEdge(edge) ? eb.y : eb.x;
   note.autoHide = true;
   note.pinned = false;
   note.focusHoldUntil = 0;
@@ -1074,7 +1065,7 @@ function handleApiCreate(payload) {
   const content = typeof payload.content === 'string' ? payload.content
     : (typeof payload.markdown === 'string' ? payload.markdown : '');
   const title = (typeof payload.title === 'string' && payload.title.trim())
-    || deriveTitleFromContent(content) || 'AI 便签';
+    || deriveTitle(content) || 'AI 便签';
   const opts = { title, content, mode: payload.mode === 'edit' ? 'edit' : 'preview' };
   if (Number.isFinite(Number(payload.width))) opts.width = clampNum(payload.width, MIN_W, 2400, 460);
   if (Number.isFinite(Number(payload.height))) opts.height = clampNum(payload.height, MIN_H, 2400, 440);
@@ -1135,7 +1126,7 @@ function handleApiFocus(id, body) {
 function handleApiDock(id, edge) {
   const note = notes.get(id);
   if (!note) return null;
-  if (!['left', 'right', 'top', 'bottom'].includes(edge)) return { error: 'edge must be one of left|right|top|bottom' };
+  if (!EDGES.includes(edge)) return { error: 'edge must be one of left|right|top|bottom' };
   const ok = dockNote(note, edge);
   return ok ? { edge } : { error: 'window not available' };
 }
@@ -1341,33 +1332,7 @@ async function setApiEnabled(enabled) {
 function registerIpc() {
   ipcMain.handle('note:get-state', (event) => {
     const note = noteFromEvent(event);
-    if (!note) return null;
-    return {
-      note: {
-        id: note.id,
-        title: note.title,
-        content: note.content,
-        x: note.x,
-        y: note.y,
-        width: note.width,
-        height: note.height,
-        edge: note.edge,
-        autoHide: note.autoHide,
-        pinned: note.pinned,
-        opacity: note.opacity,
-        bgColor: note.bgColor,
-        textMode: note.textMode,
-        fontSize: note.fontSize,
-        lineHeight: note.lineHeight,
-        contentProtection: note.contentProtection,
-        allowLinks: note.allowLinks === true,
-        mode: note.mode,
-      },
-      expanded: !!note.expanded,
-      collapsed: !!(note.edge && note.autoHide && !note.pinned && !note.expanded),
-      apiEnabled: !!(apiInstance && apiInstance.isRunning()),
-      apiPort: apiPort,
-    };
+    return note ? statePayload(note) : null;
   });
 
   ipcMain.on('note:update', (event, patch) => {
@@ -1425,12 +1390,12 @@ function registerIpc() {
       };
       const edge = Object.entries(dist).sort((a, b2) => a[1] - b2[1])[0][0];
       note.edge = edge;
-      note.dockOffset = edge === 'left' || edge === 'right' ? b.y : b.x;
+      note.dockOffset = isSideEdge(edge) ? b.y : b.x;
       note.autoHide = true;
       note.pinned = false;
       note.expanded = true;
       const eb = expandedBounds(note);
-      note.dockOffset = edge === 'left' || edge === 'right' ? eb.y : eb.x;
+      note.dockOffset = isSideEdge(edge) ? eb.y : eb.x;
     }
     clearLeave(note);
     if (note.uiLock) {
@@ -1627,17 +1592,16 @@ async function importMarkdownFiles(parentWin) {
 async function runUiShot(note) {
   const win = note.win;
   const dir = process.env.EP_UI_SHOT;
-  const fsx = require('fs');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const snap = async (name) => {
     try {
       const img = await win.webContents.capturePage();
-      fsx.writeFileSync(path.join(dir, name), img.toPNG());
+      fs.writeFileSync(path.join(dir, name), img.toPNG());
       console.log('UI_SHOT', name, JSON.stringify(img.getSize()));
     } catch (e) { console.error('UI_SHOT_ERR', name, e); }
   };
   try {
-    fsx.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
     try { win.setContentProtection(false); } catch (e) { /* ignore */ }
     await sleep(300);
     await snap('1-preview.png');
