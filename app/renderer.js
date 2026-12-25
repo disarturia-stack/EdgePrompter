@@ -80,6 +80,7 @@ const handleTitle = $('handle-title');
 const btnMode = $('btn-mode');
 const btnFind = $('btn-find');
 const btnStyle = $('btn-style');
+const btnSettings = $('btn-settings');
 const btnNew = $('btn-new');
 const btnMore = $('btn-more');
 const btnCollapse = $('btn-collapse');
@@ -95,6 +96,7 @@ const editorEl = $('editor');
 const emptyHint = $('empty-hint');
 const emptyEditBtn = $('empty-edit');
 const settingsEl = $('settings');
+const appearanceEl = $('appearance');
 const moreMenu = $('more-menu');
 const setOpacity = $('set-opacity');
 const setOpacityVal = $('set-opacity-val');
@@ -107,6 +109,19 @@ const setLine = $('set-line');
 const setLineVal = $('set-line-val');
 const setAutohide = $('set-autohide');
 const setPinned = $('set-pinned');
+const setCollapseDelay = $('set-collapse-delay');
+const setCollapseDelayVal = $('set-collapse-delay-val');
+const setCollapseAnim = $('set-collapse-anim');
+const setCollapseAnimVal = $('set-collapse-anim-val');
+const setExpandAnim = $('set-expand-anim');
+const setExpandAnimVal = $('set-expand-anim-val');
+const setHandlePlain = $('set-handle-plain');
+const setHandleColor = $('set-handle-color');
+const setHideToolbar = $('set-hide-toolbar');
+const appearanceApplySelf = $('appearance-apply-self');
+const appearanceApplyAll = $('appearance-apply-all');
+const settingsApplySelf = $('settings-apply-self');
+const settingsApplyAll = $('settings-apply-all');
 const setProtect = $('set-protect');
 const setLinks = $('set-links');
 const btnUndock = $('btn-undock');
@@ -187,6 +202,9 @@ function applyVisual() {
   }
   s.setProperty('--font-size', `${note.fontSize}px`);
   s.setProperty('--line-height', String(note.lineHeight));
+  s.setProperty('--handle-color', note.handleColor || '#2563eb');
+  appEl.dataset.plainHandle = note.hideHandleTitle === true ? 'true' : 'false';
+  appEl.dataset.hideToolbar = note.hideToolbar === true ? 'true' : 'false';
   if (previewEl) previewEl.classList.toggle('links-disabled', note.allowLinks !== true);
 }
 
@@ -293,11 +311,28 @@ function flushSave() {
 function queuePatch(patch) {
   Object.assign(pendingPatch, patch);
   clearTimeout(patchTimer);
-  patchTimer = setTimeout(() => {
-    const p = pendingPatch;
-    pendingPatch = {};
-    api.update(p);
-  }, 90);
+  patchTimer = setTimeout(flushPatch, 90);
+}
+
+function flushPatch() {
+  clearTimeout(patchTimer);
+  patchTimer = null;
+  const p = pendingPatch;
+  pendingPatch = {};
+  if (Object.keys(p).length) api.update(p);
+}
+
+// Explicit scope confirmation for the panels: "仅应用到本便签" keeps the default per-note behaviour.
+function applyToSelf(scope) {
+  flushPatch();
+  showToast(scope === 'appearance' ? '已仅将外观改动应用到本便签' : '已仅将设置改动应用到本便签');
+}
+
+// "应用到全部便签": copy this note's options of the given panel to every note.
+async function applyToAll(scope) {
+  flushPatch();
+  const n = await api.applyAll(scope);
+  showToast(`已把${scope === 'appearance' ? '外观' : '设置'}应用到全部便签（${n || 0} 张）`);
 }
 
 // ---------------------------------------------------------------------------
@@ -347,7 +382,7 @@ function syncEditingFromFocus() {
   // keep editing true if focus is in findbar / settings / menu / editor
   setTimeout(() => {
     const a = document.activeElement;
-    event_setEditing(!!(a && a.closest && a.closest('#editor, #findbar, #settings, #more-menu')));
+    event_setEditing(!!(a && a.closest && a.closest('#editor, #findbar, #appearance, #settings, #more-menu')));
   }, 0);
 }
 
@@ -558,6 +593,21 @@ function handleFocusCommand(cmd) {
   }, highlightMs);
 }
 
+function handleMainCommand(cmd) {
+  if (!cmd) return;
+  if (cmd.type === 'open-settings') {
+    hideAllPopups(false);
+    openSettings();
+    return;
+  }
+  if (cmd.type === 'open-appearance') {
+    hideAllPopups(false);
+    openAppearance();
+    return;
+  }
+  handleFocusCommand(cmd);
+}
+
 function openPreviewFind() {
   findbar.hidden = false;
   findInput.focus();
@@ -588,28 +638,46 @@ function findAction() {
 // ---------------------------------------------------------------------------
 // Settings & popups
 // ---------------------------------------------------------------------------
+let appearanceOpen = false;
 let settingsOpen = false;
 let moreOpen = false;
 
 function refreshUiLock() {
-  api.setUiLock(settingsOpen || moreOpen);
+  api.setUiLock(appearanceOpen || settingsOpen || moreOpen);
+}
+
+function closeAppearance() {
+  if (!appearanceOpen) return;
+  appearanceOpen = false;
+  appearanceEl.hidden = true;
+  btnStyle.classList.remove('active');
+  refreshUiLock();
 }
 
 function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
   settingsEl.hidden = true;
-  btnStyle.classList.remove('active');
+  btnSettings.classList.remove('active');
+  refreshUiLock();
+}
+
+function openAppearance() {
+  closeSettings();
+  closeMore();
+  appearanceOpen = true;
+  appearanceEl.hidden = false;
+  btnStyle.classList.add('active');
+  syncControls();
   refreshUiLock();
 }
 
 function openSettings() {
-  moreOpen = false;
-  moreMenu.hidden = true;
-  btnMore.classList.remove('active');
+  closeAppearance();
+  closeMore();
   settingsOpen = true;
   settingsEl.hidden = false;
-  btnStyle.classList.add('active');
+  btnSettings.classList.add('active');
   syncControls();
   refreshUiLock();
 }
@@ -623,6 +691,7 @@ function closeMore() {
 }
 
 function openMore() {
+  closeAppearance();
   closeSettings();
   moreOpen = true;
   moreMenu.hidden = false;
@@ -641,6 +710,7 @@ function closeCmSearchIfOpen() {
 }
 
 function hideAllPopups(includeFind = true) {
+  closeAppearance();
   closeSettings();
   closeMore();
   if (includeFind) {
@@ -669,6 +739,16 @@ function buildSwatches() {
   }
 }
 
+function formatCollapseDelay(ms) {
+  const v = ms ?? 450;
+  return v === 0 ? '0（立即）' : `${v}ms`;
+}
+
+function formatAnimMs(ms) {
+  const v = ms ?? 170;
+  return v === 0 ? '0（无动画）' : `${v}ms`;
+}
+
 function syncControls() {
   if (!note) return;
   setOpacity.value = Math.round(note.opacity * 100);
@@ -684,6 +764,15 @@ function syncControls() {
   setLineVal.textContent = Number(note.lineHeight).toFixed(2).replace(/0$/, '');
   setAutohide.checked = !!note.autoHide;
   setPinned.checked = !!note.pinned;
+  setCollapseDelay.value = note.collapseDelay ?? 450;
+  setCollapseDelayVal.textContent = formatCollapseDelay(note.collapseDelay);
+  setCollapseAnim.value = note.collapseAnimMs ?? 170;
+  setCollapseAnimVal.textContent = formatAnimMs(note.collapseAnimMs);
+  setExpandAnim.value = note.expandAnimMs ?? 170;
+  setExpandAnimVal.textContent = formatAnimMs(note.expandAnimMs);
+  setHandlePlain.checked = note.hideHandleTitle === true;
+  setHandleColor.value = note.handleColor || '#2563eb';
+  setHideToolbar.checked = note.hideToolbar === true;
   setProtect.checked = note.contentProtection !== false;
   setLinks.checked = note.allowLinks === true;
   setApi.checked = !!apiInfo.enabled;
@@ -716,9 +805,10 @@ function handleState(s) {
   if (typeof s.apiEnabled === 'boolean') {
     apiInfo.enabled = s.apiEnabled;
     apiInfo.port = s.apiPort || 0;
-    if (settingsOpen) syncControls();
+    if (settingsOpen || appearanceOpen) syncControls();
   }
   if (s.collapsed) {
+    closeAppearance();
     closeSettings();
     closeMore();
     closePreviewFindIfOpen();
@@ -729,7 +819,7 @@ function handleState(s) {
 
   applyVisual();
   updateTitles();
-  if (settingsOpen) syncControls();
+  if (settingsOpen || appearanceOpen) syncControls();
   buildSwatchesActive();
   updateCharCount();
 
@@ -760,7 +850,8 @@ function buildSwatchesActive() {
 function wireToolbar() {
   btnMode.addEventListener('click', () => toggleMode());
   btnFind.addEventListener('click', () => findAction());
-  btnStyle.addEventListener('click', () => (settingsOpen ? closeSettings() : openSettings()));
+  btnStyle.addEventListener('click', () => (appearanceOpen ? closeAppearance() : openAppearance()));
+  btnSettings.addEventListener('click', () => (settingsOpen ? closeSettings() : openSettings()));
   btnNew.addEventListener('click', () => api.newNote());
   btnMore.addEventListener('click', () => (moreOpen ? closeMore() : openMore()));
   btnCollapse.addEventListener('click', () => {
@@ -941,6 +1032,45 @@ function wireSettings() {
     }
     api.update({ pinned: note.pinned, autoHide: note.pinned ? false : note.autoHide });
   });
+  setCollapseDelay.addEventListener('input', () => {
+    const v = Number(setCollapseDelay.value);
+    note.collapseDelay = v;
+    setCollapseDelayVal.textContent = formatCollapseDelay(v);
+    queuePatch({ collapseDelay: v });
+  });
+  setCollapseAnim.addEventListener('input', () => {
+    const v = Number(setCollapseAnim.value);
+    note.collapseAnimMs = v;
+    setCollapseAnimVal.textContent = formatAnimMs(v);
+    queuePatch({ collapseAnimMs: v });
+  });
+  setExpandAnim.addEventListener('input', () => {
+    const v = Number(setExpandAnim.value);
+    note.expandAnimMs = v;
+    setExpandAnimVal.textContent = formatAnimMs(v);
+    queuePatch({ expandAnimMs: v });
+  });
+  setHandlePlain.addEventListener('change', () => {
+    if (setHandlePlain.checked && !window.confirm('隐藏标题后，收起时边缘细条只剩一个色块；把鼠标移到色块上即可展开便签。确定继续吗？')) {
+      setHandlePlain.checked = false;
+      return;
+    }
+    note.hideHandleTitle = setHandlePlain.checked;
+    applyVisual();
+    queuePatch({ hideHandleTitle: note.hideHandleTitle });
+    showToast(note.hideHandleTitle ? '收起时仅显示色块' : '已恢复显示细条标题');
+  });
+  setHandleColor.addEventListener('input', () => {
+    note.handleColor = setHandleColor.value;
+    applyVisual();
+    queuePatch({ handleColor: note.handleColor });
+  });
+  setHideToolbar.addEventListener('change', () => {
+    note.hideToolbar = setHideToolbar.checked;
+    applyVisual();
+    queuePatch({ hideToolbar: note.hideToolbar });
+    showToast(note.hideToolbar ? '已隐藏标题栏；可在托盘图标右键菜单打开「便签设置」' : '已恢复显示标题栏');
+  });
   setProtect.addEventListener('change', () => {
     note.contentProtection = setProtect.checked;
     queuePatch({ contentProtection: note.contentProtection });
@@ -966,6 +1096,10 @@ function wireSettings() {
     api.exportMd(currentText, deriveTitle(currentText) || note.title || '便签');
   });
   btnDelete.addEventListener('click', () => api.remove());
+  appearanceApplySelf.addEventListener('click', () => applyToSelf('appearance'));
+  appearanceApplyAll.addEventListener('click', () => applyToAll('appearance'));
+  settingsApplySelf.addEventListener('click', () => applyToSelf('settings'));
+  settingsApplyAll.addEventListener('click', () => applyToAll('settings'));
 }
 
 function wireGlobal() {
@@ -983,7 +1117,7 @@ function wireGlobal() {
       flushSave();
       if (note) api.saveContent(currentText, note.title || '未命名便签');
     } else if (e.key === 'Escape') {
-      if (settingsOpen || moreOpen) {
+      if (appearanceOpen || settingsOpen || moreOpen) {
         e.preventDefault();
         hideAllPopups(false);
       } else if (!findbar.hidden) {
@@ -1004,13 +1138,14 @@ function wireGlobal() {
   // click outside closes popups and clears editor focus collapse lock
   document.addEventListener('pointerdown', (e) => {
     const t = e.target;
-    if (settingsOpen && !t.closest('#settings') && !t.closest('#btn-style')) closeSettings();
+    if (appearanceOpen && !t.closest('#appearance') && !t.closest('#btn-style')) closeAppearance();
+    if (settingsOpen && !t.closest('#settings') && !t.closest('#btn-settings')) closeSettings();
     if (moreOpen && !t.closest('#more-menu') && !t.closest('#btn-more')) closeMore();
   }, true);
 
   // focus tracking for auto-hide
   document.addEventListener('focusin', (e) => {
-    if (e.target.closest && e.target.closest('#editor, #findbar, #settings, #more-menu')) {
+    if (e.target.closest && e.target.closest('#editor, #findbar, #appearance, #settings, #more-menu')) {
       event_setEditing(true);
     }
   });
@@ -1032,6 +1167,7 @@ function wireMisc() {
   });
   previewEl.addEventListener('pointerdown', () => {
     // clicking preview closes overlays
+    if (appearanceOpen) closeAppearance();
     if (settingsOpen) closeSettings();
     if (moreOpen) closeMore();
   });
@@ -1068,7 +1204,7 @@ async function boot() {
   wireMisc();
   api.onState(handleState);
   if (api.onExternal) api.onExternal(handleExternalUpdate);
-  if (api.onCommand) api.onCommand(handleFocusCommand);
+  if (api.onCommand) api.onCommand(handleMainCommand);
   const state = await api.getState();
   if (state) handleState(state);
 }

@@ -18,10 +18,20 @@ const MIN_W = 280;
 const MIN_H = 180;
 const POLL_MS = 70;
 const COLLAPSE_DELAY = 450;
+const COLLAPSE_DELAY_MIN = 100;
+const COLLAPSE_DELAY_MAX = 5000;
+const ANIM_MS = 170;
+const ANIM_MS_MAX = 1000;
+const DEFAULT_HANDLE_COLOR = '#2563eb';
 const EDGES = ['left', 'right', 'top', 'bottom'];
 const isSideEdge = (edge) => edge === 'left' || edge === 'right';
+const isHexColor = (v) => /^#[0-9a-fA-F]{6}$/.test(String(v || ''));
+// Per-note fields covered by each panel's "应用到全部便签" action.
+const APPEARANCE_KEYS = ['opacity', 'bgColor', 'textMode', 'fontSize', 'lineHeight', 'hideHandleTitle', 'handleColor'];
+const SETTINGS_KEYS = ['autoHide', 'pinned', 'collapseDelay', 'collapseAnimMs', 'expandAnimMs', 'hideToolbar', 'contentProtection', 'allowLinks'];
 
 app.setName('EdgePrompter');
+app.commandLine.appendSwitch('enable-smooth-scrolling');
 const BASE_DIR = process.env.EP_BASE_DIR
   || (process.env.EP_DATA_DIR ? path.dirname(process.env.EP_DATA_DIR) : app.getPath('userData'));
 const NOTES_DIR = process.env.EP_DATA_DIR || path.join(BASE_DIR, 'notes');
@@ -89,6 +99,12 @@ function saveNote(note) {
       lineHeight: note.lineHeight || 1.75,
       contentProtection: note.contentProtection !== false,
       allowLinks: note.allowLinks === true,
+      collapseDelay: normalizeCollapseDelay(note.collapseDelay),
+      hideHandleTitle: note.hideHandleTitle === true,
+      handleColor: isHexColor(note.handleColor) ? note.handleColor : DEFAULT_HANDLE_COLOR,
+      hideToolbar: note.hideToolbar === true,
+      collapseAnimMs: normalizeAnimMs(note.collapseAnimMs),
+      expandAnimMs: normalizeAnimMs(note.expandAnimMs),
       mode: note.mode === 'edit' ? 'edit' : 'preview',
       updatedAt: Date.now(),
     };
@@ -187,6 +203,12 @@ function applyExternalFileUpdate(note, meta, content, fullPath, filename) {
     try { note.win && note.win.setContentProtection(note.contentProtection); } catch (e) { /* ignore */ }
   }
   if (typeof meta.allowLinks === 'boolean') note.allowLinks = meta.allowLinks;
+  if ('collapseDelay' in meta) note.collapseDelay = normalizeCollapseDelay(meta.collapseDelay);
+  if (typeof meta.hideHandleTitle === 'boolean') note.hideHandleTitle = meta.hideHandleTitle;
+  if (isHexColor(meta.handleColor)) note.handleColor = meta.handleColor;
+  if (typeof meta.hideToolbar === 'boolean') note.hideToolbar = meta.hideToolbar;
+  if ('collapseAnimMs' in meta) note.collapseAnimMs = normalizeAnimMs(meta.collapseAnimMs);
+  if ('expandAnimMs' in meta) note.expandAnimMs = normalizeAnimMs(meta.expandAnimMs);
   // canonicalise location if someone dropped a file with a different name
   note._savedHash = null;
   if (path.basename(notePath(note.id)) !== filename) {
@@ -306,11 +328,18 @@ function normalizeNote(raw) {
     lineHeight: clampNum(raw.lineHeight, 1.2, 2.6, 1.75),
     contentProtection: raw.contentProtection !== false,
     allowLinks: raw.allowLinks === true,
+    collapseDelay: normalizeCollapseDelay(raw.collapseDelay),
+    hideHandleTitle: raw.hideHandleTitle === true,
+    handleColor: isHexColor(raw.handleColor) ? raw.handleColor : DEFAULT_HANDLE_COLOR,
+    hideToolbar: raw.hideToolbar === true,
+    collapseAnimMs: normalizeAnimMs(raw.collapseAnimMs),
+    expandAnimMs: normalizeAnimMs(raw.expandAnimMs),
     mode: raw.mode === 'edit' ? 'edit' : 'preview',
     updatedAt: raw.updatedAt || Date.now(),
     // runtime only
     win: null,
     expanded: true,
+    collapsing: false,
     editing: false,
     uiLock: false,
     leaveTimer: null,
@@ -330,6 +359,23 @@ function clampNum(v, min, max, fallback) {
 
 function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
+}
+
+// 0 = collapse immediately; otherwise clamp to [COLLAPSE_DELAY_MIN, COLLAPSE_DELAY_MAX].
+function normalizeCollapseDelay(v) {
+  if (v === undefined || v === null || v === '') return COLLAPSE_DELAY;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return COLLAPSE_DELAY;
+  if (n <= 0) return 0;
+  return Math.round(clamp(n, COLLAPSE_DELAY_MIN, COLLAPSE_DELAY_MAX));
+}
+
+// Collapse / expand animation duration in ms; 0 = no animation.
+function normalizeAnimMs(v) {
+  if (v === undefined || v === null || v === '') return ANIM_MS;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return ANIM_MS;
+  return Math.round(clamp(n, 0, ANIM_MS_MAX));
 }
 
 // ---------------------------------------------------------------------------
@@ -397,19 +443,32 @@ function shouldCollapse(note) {
   return !!(note.edge && note.autoHide && !note.pinned);
 }
 
-function animateBounds(win, target, ms = 170) {
+function cancelAnim(win) {
+  if (win && win.__epAnim) win.__epAnim.cancel();
+}
+
+function animateBounds(win, target, ms = ANIM_MS) {
   return new Promise((resolve) => {
     if (!win || win.isDestroyed()) return resolve();
+    cancelAnim(win);
+    if (!(ms > 0)) {
+      win.setBounds({ x: Math.round(target.x), y: Math.round(target.y), width: Math.max(1, Math.round(target.width)), height: Math.max(1, Math.round(target.height)) });
+      return resolve();
+    }
     const from = win.getBounds();
     const start = Date.now();
     const id = Symbol('anim');
     animating.add(id);
-    const timer = setInterval(() => {
-      if (!win || win.isDestroyed()) {
-        clearInterval(timer);
-        animating.delete(id);
-        return resolve();
-      }
+    let timer = null;
+    const finish = () => {
+      if (timer) clearInterval(timer);
+      animating.delete(id);
+      if (win.__epAnim && win.__epAnim.id === id) win.__epAnim = null;
+      resolve();
+    };
+    win.__epAnim = { id, cancel: finish };
+    timer = setInterval(() => {
+      if (!win || win.isDestroyed()) return finish();
       const t = Math.min(1, (Date.now() - start) / ms);
       const e = 1 - Math.pow(1 - t, 3);
       const lerp = (a, b) => Math.round(a + (b - a) * e);
@@ -419,11 +478,7 @@ function animateBounds(win, target, ms = 170) {
         width: Math.max(1, lerp(from.width, target.width)),
         height: Math.max(1, lerp(from.height, target.height)),
       });
-      if (t >= 1) {
-        clearInterval(timer);
-        animating.delete(id);
-        resolve();
-      }
+      if (t >= 1) finish();
     }, 12);
   });
 }
@@ -469,10 +524,16 @@ function statePayload(note) {
       lineHeight: note.lineHeight,
       contentProtection: note.contentProtection,
       allowLinks: note.allowLinks === true,
+      collapseDelay: note.collapseDelay,
+      hideHandleTitle: note.hideHandleTitle === true,
+      handleColor: note.handleColor || DEFAULT_HANDLE_COLOR,
+      hideToolbar: note.hideToolbar === true,
+      collapseAnimMs: note.collapseAnimMs,
+      expandAnimMs: note.expandAnimMs,
       mode: note.mode,
     },
     expanded: !!note.expanded,
-    collapsed: !!(note.edge && note.autoHide && !note.pinned && !note.expanded),
+    collapsed: !!(note.edge && note.autoHide && !note.pinned && !note.expanded && !note.collapsing),
     editing: note.editing,
     apiEnabled: !!(apiInstance && apiInstance.isRunning()),
     apiPort: apiPort,
@@ -500,9 +561,10 @@ function expandNote(note) {
   if (note.expanded) return;
   if (process.env.EP_DEBUG) console.log('[expand]', note.id.slice(0,6));
   note.expanded = true;
+  note.collapsing = false;
   clearLeave(note);
   setIgnore(note, false);
-  animateBounds(note.win, expandedBounds(note));
+  animateBounds(note.win, expandedBounds(note), note.expandAnimMs);
   broadcast(note);
 }
 
@@ -512,13 +574,18 @@ function collapseNote(note) {
   if (note.drag || note.resizing || note.editing || note.uiLock || note.pinned) return;
   if (process.env.EP_DEBUG) console.log('[collapse]', note.id.slice(0,6));
   note.expanded = false;
+  note.collapsing = true;
   note.editing = false;
   clearLeave(note);
   try { note.win.blur(); } catch (e) { /* ignore */ }
-  animateBounds(note.win, collapsedBounds(note)).then(() => {
-    if (note.edge && !note.expanded) setIgnore(note, true);
+  // Drawer-style close: keep the panel visible while the window slides into the edge,
+  // and only swap to the collapsed handle strip after the slide has finished.
+  animateBounds(note.win, collapsedBounds(note), note.collapseAnimMs).then(() => {
+    if (!note.collapsing || note.expanded) return;
+    note.collapsing = false;
+    setIgnore(note, true);
+    broadcast(note);
   });
-  broadcast(note);
 }
 
 function clearLeave(note) {
@@ -821,7 +888,7 @@ function startTracking() {
           const b = expandedBounds(note);
           const stillInside = p.x >= b.x - 2 && p.x <= b.x + b.width + 2 && p.y >= b.y - 2 && p.y <= b.y + b.height + 2;
           if (!stillInside) collapseNote(note);
-        }, COLLAPSE_DELAY);
+        }, note.collapseDelay ?? COLLAPSE_DELAY);
       }
     }
   }, 16);
@@ -953,6 +1020,12 @@ function updateNoteFields(note, patch) {
     try { note.win && note.win.setContentProtection(note.contentProtection); } catch (e) { /* ignore */ }
   }
   if ('allowLinks' in patch) note.allowLinks = patch.allowLinks === true;
+  if ('collapseDelay' in patch) note.collapseDelay = normalizeCollapseDelay(patch.collapseDelay);
+  if ('hideHandleTitle' in patch) note.hideHandleTitle = patch.hideHandleTitle === true;
+  if ('handleColor' in patch && isHexColor(patch.handleColor)) note.handleColor = String(patch.handleColor);
+  if ('hideToolbar' in patch) note.hideToolbar = patch.hideToolbar === true;
+  if ('collapseAnimMs' in patch) note.collapseAnimMs = normalizeAnimMs(patch.collapseAnimMs);
+  if ('expandAnimMs' in patch) note.expandAnimMs = normalizeAnimMs(patch.expandAnimMs);
   if ('pinned' in patch && note.pinned) {
     note.autoHide = false;
     note.focusHoldUntil = 0;
@@ -961,6 +1034,20 @@ function updateNoteFields(note, patch) {
   if ('autoHide' in patch && note.autoHide && !note.pinned) {
     note.expanded = true;
   }
+}
+
+// Copy the current note's panel settings to every note (same pipeline + side effects as manual edits).
+function applyScopeToAll(src, scope) {
+  const keys = scope === 'appearance' ? APPEARANCE_KEYS : SETTINGS_KEYS;
+  const patch = {};
+  for (const k of keys) patch[k] = src[k];
+  for (const note of notes.values()) {
+    updateNoteFields(note, patch);
+    saveNote(note);
+    broadcast(note);
+  }
+  updateTrayMenu();
+  return notes.size;
 }
 
 function dockNote(note, edge) {
@@ -1055,6 +1142,12 @@ function noteFull(note) {
     lineHeight: note.lineHeight,
     contentProtection: note.contentProtection !== false,
     allowLinks: note.allowLinks === true,
+    collapseDelay: note.collapseDelay,
+    hideHandleTitle: !!note.hideHandleTitle,
+    handleColor: note.handleColor,
+    hideToolbar: !!note.hideToolbar,
+    collapseAnimMs: note.collapseAnimMs,
+    expandAnimMs: note.expandAnimMs,
     mode: note.mode,
     charCount: (note.content || '').length,
     updatedAt: note.updatedAt || 0,
@@ -1335,6 +1428,12 @@ function registerIpc() {
     return note ? statePayload(note) : null;
   });
 
+  ipcMain.handle('note:apply-all', (event, scope) => {
+    const note = noteFromEvent(event);
+    if (!note) return 0;
+    return applyScopeToAll(note, scope === 'appearance' ? 'appearance' : 'settings');
+  });
+
   ipcMain.on('note:update', (event, patch) => {
     const note = noteFromEvent(event);
     if (!note) return;
@@ -1452,12 +1551,14 @@ function registerIpc() {
   ipcMain.on('window:move-start', (event) => {
     const note = noteFromEvent(event);
     if (!note || !note.win || note.win.isDestroyed() || note.resizing) return;
+    cancelAnim(note.win);
     const wasCollapsed = !!(note.edge && !note.expanded);
     if (wasCollapsed) {
       // place it at expanded position before dragging
       const eb = expandedBounds(note);
       note.win.setBounds({ x: Math.round(eb.x), y: Math.round(eb.y), width: Math.round(eb.width), height: Math.round(eb.height) });
       note.expanded = true;
+      note.collapsing = false;
       setIgnore(note, false);
       broadcast(note);
     }
@@ -1480,6 +1581,7 @@ function registerIpc() {
     const note = noteFromEvent(event);
     if (!note || !note.win || note.win.isDestroyed() || note.drag) return;
     if (!/^(n|s|e|w|ne|nw|se|sw)$/.test(dir)) return;
+    cancelAnim(note.win);
     note.resizing = {
       dir,
       startCursor: screen.getCursorScreenPoint(),
@@ -1670,6 +1772,60 @@ async function runSelfTest(note) {
       await sleep(150);
       out.bgAlphaAfter = getComputedStyle(document.getElementById('panel')).backgroundColor;
       op.value = '92'; op.dispatchEvent(new Event('input', { bubbles: true }));
+      // appearance options: collapse delay, plain handle, handle colour, hidden toolbar
+      window.confirm = () => true;
+      const delayEl = document.getElementById('set-collapse-delay');
+      delayEl.value = '0'; delayEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(160);
+      out.delayZero = (await window.edgeNotes.getState()).note.collapseDelay;
+      delayEl.value = '800'; delayEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(160);
+      out.delay800 = (await window.edgeNotes.getState()).note.collapseDelay;
+      const caEl = document.getElementById('set-collapse-anim');
+      caEl.value = '0'; caEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(160);
+      const zeroAnim = (await window.edgeNotes.getState()).note.collapseAnimMs;
+      caEl.value = '260'; caEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const eaEl = document.getElementById('set-expand-anim');
+      eaEl.value = '420'; eaEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(200);
+      out.animSpeeds = [
+        zeroAnim,
+        (await window.edgeNotes.getState()).note.collapseAnimMs,
+        (await window.edgeNotes.getState()).note.expandAnimMs,
+        document.getElementById('set-collapse-anim-val').textContent,
+        document.getElementById('set-expand-anim-val').textContent,
+      ];
+      caEl.value = '170'; caEl.dispatchEvent(new Event('input', { bubbles: true }));
+      eaEl.value = '170'; eaEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(160);
+      const plainEl = document.getElementById('set-handle-plain');
+      plainEl.checked = true; plainEl.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(160);
+      out.plainHandle = [(await window.edgeNotes.getState()).note.hideHandleTitle, document.getElementById('app').dataset.plainHandle, getComputedStyle(document.querySelector('#handle .handle-inner')).display];
+      const hcEl = document.getElementById('set-handle-color');
+      hcEl.value = '#ff0000'; hcEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(160);
+      out.handleColor = [(await window.edgeNotes.getState()).note.handleColor, getComputedStyle(document.getElementById('handle')).getPropertyValue('--handle-color').trim()];
+      const tbEl = document.getElementById('set-hide-toolbar');
+      tbEl.checked = true; tbEl.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(160);
+      out.hideToolbar = [(await window.edgeNotes.getState()).note.hideToolbar, document.getElementById('app').dataset.hideToolbar, getComputedStyle(document.getElementById('toolbar')).display];
+      // restore defaults before the remaining tests
+      plainEl.checked = false; plainEl.dispatchEvent(new Event('change', { bubbles: true }));
+      tbEl.checked = false; tbEl.dispatchEvent(new Event('change', { bubbles: true }));
+      delayEl.value = '450'; delayEl.dispatchEvent(new Event('input', { bubbles: true }));
+      hcEl.value = '#2563eb'; hcEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(220);
+      // explicit scope buttons in both panels
+      out.applyButtons = ['appearance-apply-self', 'appearance-apply-all', 'settings-apply-self', 'settings-apply-all'].every((id) => !!document.getElementById(id));
+      document.getElementById('appearance-apply-self').click();
+      await sleep(80);
+      out.applySelfToast = document.getElementById('toast').textContent;
+      document.getElementById('settings-apply-all').click();
+      await sleep(160);
+      out.applyAllToast = document.getElementById('toast').textContent;
+      out.applyAllCount = await window.edgeNotes.applyAll('appearance');
       // expand -> check bounds (lock UI so auto-collapse does not interfere)
       window.edgeNotes.setUiLock(true);
       window.edgeNotes.expand();
@@ -1716,7 +1872,9 @@ async function runSelfTest(note) {
       // collapse (unlock UI first, mimics closing overlays before collapsing)
       window.edgeNotes.setUiLock(false);
       window.edgeNotes.collapse();
-      await sleep(520);
+      await sleep(70);
+      out.midCollapse = [app.dataset.collapsed, Math.round(window.screenX)];
+      await sleep(450);
       out.collapsedAfter = [app.dataset.edge, app.dataset.collapsed, Math.round(window.screenX), Math.round(window.screenY)];
       // pin -> expands and stays
       window.edgeNotes.update({ pinned: true });
@@ -1746,6 +1904,36 @@ async function runSelfTest(note) {
       title: document.title,
       charCount: document.getElementById('char-count').textContent
     })`);
+    // apply-to-all scope isolation test on an extra windowless note
+    const extra = normalizeNote({ id: 'selftest-extra-note', title: 'extra', content: 'x', opacity: 0.5, fontSize: 12, bgColor: '#123456', handleColor: '#00ff00', hideHandleTitle: true, collapseDelay: 999, hideToolbar: true, allowLinks: true });
+    notes.set(extra.id, extra);
+    applyScopeToAll(note, 'appearance');
+    result.applyAllAppearance = [extra.opacity === note.opacity, extra.fontSize === note.fontSize, extra.bgColor === note.bgColor, extra.handleColor === note.handleColor, extra.hideHandleTitle === note.hideHandleTitle, extra.collapseDelay === 999, extra.hideToolbar === true, extra.allowLinks === true];
+    applyScopeToAll(note, 'settings');
+    result.applyAllSettings = [extra.collapseDelay === note.collapseDelay, extra.collapseAnimMs === note.collapseAnimMs, extra.expandAnimMs === note.expandAnimMs, extra.contentProtection === note.contentProtection, extra.allowLinks === note.allowLinks, extra.hideToolbar === note.hideToolbar, extra.opacity === note.opacity];
+    notes.delete(extra.id);
+    try { fs.unlinkSync(notePath(extra.id)); } catch (e) { /* ignore */ }
+    // tray "便签设置…" command -> settings panel opens and locks auto-collapse
+    win.webContents.send('command', { type: 'open-settings' });
+    await new Promise((r) => setTimeout(r, 350));
+    result.openSettingsCommand = await win.webContents.executeJavaScript(`({
+      settingsVisible: !document.getElementById('settings').hidden,
+      toolbarDisplay: getComputedStyle(document.getElementById('toolbar')).display
+    })`);
+    result.settingsUiLock = !!note.uiLock;
+    // tray "外观与颜色…" command -> appearance panel opens, settings panel closes
+    win.webContents.send('command', { type: 'open-appearance' });
+    await new Promise((r) => setTimeout(r, 250));
+    result.openAppearanceCommand = await win.webContents.executeJavaScript(`({
+      appearanceVisible: !document.getElementById('appearance').hidden,
+      settingsHidden: document.getElementById('settings').hidden,
+      edgeBtnsInSettings: document.querySelectorAll('#settings .edge-btns [data-edge]').length,
+      appearanceSections: document.querySelectorAll('#appearance .set-section').length,
+      settingsSections: document.querySelectorAll('#settings .set-section').length
+    })`);
+    win.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true");
+    await new Promise((r) => setTimeout(r, 200));
+    result.panelsClosedAfterEscape = await win.webContents.executeJavaScript(`document.getElementById('settings').hidden && document.getElementById('appearance').hidden`);
     console.log('SELFTEST_RESULT ' + JSON.stringify(result));
     const b = win.getBounds();
     console.log('SELFTEST_BOUNDS ' + JSON.stringify(b));
@@ -1771,11 +1959,28 @@ function updateTrayMenu() {
         : '开启本地 AI 接口 (127.0.0.1)',
       click: () => setApiEnabled(!(apiInstance && apiInstance.isRunning())),
     },
+    { label: '外观与颜色…', click: () => openNotePanel('appearance') },
+    { label: '便签设置…', click: () => openNotePanel('settings') },
     { label: '打开数据文件夹', click: () => { ensureDir(); shell.openPath(NOTES_DIR); } },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } },
   ]);
   tray.setContextMenu(menu);
+}
+
+// Tray entry points for opening the appearance / settings panels (needed when the toolbar is hidden).
+function openNotePanel(panel) {
+  const type = panel === 'appearance' ? 'open-appearance' : 'open-settings';
+  for (const note of notes.values()) {
+    if (!note.win || note.win.isDestroyed()) continue;
+    if (note.edge && !note.expanded) {
+      note.focusHoldUntil = Date.now() + 5000;
+      setIgnore(note, false);
+      expandNote(note);
+    }
+    if (!note.win.isVisible()) note.win.showInactive();
+    note.win.webContents.send('command', { type });
+  }
 }
 
 function showAllNotes() {

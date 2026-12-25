@@ -46,7 +46,7 @@ body {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: linear-gradient(180deg, #3b82f6, #2563eb);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--handle-color, #2563eb) 82%, #fff), var(--handle-color, #2563eb));
   color: #fff;
   cursor: pointer;
   user-select: none;
@@ -56,6 +56,8 @@ body {
   z-index: 100;
 }
 #handle:hover { opacity: 1; filter: brightness(1.12); }
+/* collapsed sliver with the title hidden: a plain colour block */
+#app[data-plain-handle="true"] #handle .handle-inner { display: none; }
 
 .handle-inner {
   display: flex;
@@ -171,6 +173,11 @@ body {
 }
 #panel:hover #toolbar,
 #toolbar:hover { opacity: 1; }
+/* expanded title bar hidden (whole toolbar); settings panel moves up to the top */
+#app[data-hide-toolbar="true"] #toolbar { display: none; }
+#app[data-hide-toolbar="true"] #settings,
+#app[data-hide-toolbar="true"] #appearance,
+#app[data-hide-toolbar="true"] #more-menu { top: 6px; }
 
 .drag-zone {
   flex: 1 1 auto;
@@ -521,7 +528,7 @@ body {
 /* --------------------------------------------------------------------------
    Settings panel
    -------------------------------------------------------------------------- */
-#settings {
+.settings-panel {
   position: absolute;
   top: 38px;
   right: 6px;
@@ -538,22 +545,32 @@ body {
   font-size: 12px;
   scrollbar-width: thin;
 }
-#settings .set-row {
+.set-section {
+  margin: 2px 0 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e5e7eb;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #6b7280;
+}
+.set-section:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+.settings-panel .set-row {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 9px;
   min-height: 24px;
 }
-#settings .set-row > label {
+.settings-panel .set-row > label {
   flex: 0 0 112px;
   color: #444c56;
   font-size: 12px;
   line-height: 1.3;
 }
-#settings .switch-row { justify-content: space-between; }
-#settings .switch-row > label { flex: 1 1 auto; }
-#settings input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: #2563eb; height: 18px; }
+.settings-panel .switch-row { justify-content: space-between; }
+.settings-panel .switch-row > label { flex: 1 1 auto; }
+.settings-panel input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: #2563eb; height: 18px; }
 .set-val {
   flex: 0 0 42px;
   text-align: right;
@@ -574,7 +591,8 @@ body {
 }
 .swatch:hover { transform: scale(1.12); }
 .swatch.active { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28); }
-#set-bg {
+#set-bg,
+#set-handle-color {
   width: 26px;
   height: 22px;
   padding: 0;
@@ -613,6 +631,10 @@ body {
 .ghost-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
 .ghost-btn.danger { color: #b91c1c; border-color: #fca5a5; }
 .ghost-btn.danger:hover { background: #fef2f2; }
+.ghost-btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.ghost-btn.primary:hover { background: #1d4ed8; }
+.apply-foot { gap: 6px; }
+.apply-foot .ghost-btn { flex: 1 1 0; padding: 5px 6px; white-space: nowrap; }
 .set-foot {
   display: flex;
   align-items: center;

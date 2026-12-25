@@ -33,6 +33,12 @@ textMode: "auto"
 fontSize: 18
 lineHeight: 1.75
 contentProtection: true
+collapseDelay: 450
+collapseAnimMs: 170
+expandAnimMs: 170
+hideHandleTitle: false
+handleColor: "#2563eb"
+hideToolbar: false
 mode: "preview"
 updatedAt: 1798036532185
 ---
@@ -110,7 +116,13 @@ updatedAt: 1798036532185
   "autoHide": true,
   "pinned": false,
   "contentProtection": true,
-  "allowLinks": false
+  "allowLinks": false,
+  "collapseDelay": 450,
+  "collapseAnimMs": 170,
+  "expandAnimMs": 170,
+  "hideHandleTitle": false,
+  "handleColor": "#2563eb",
+  "hideToolbar": false
 }
 ```
 
@@ -118,6 +130,11 @@ updatedAt: 1798036532185
 - `mode`：`preview`（默认，直接提词）或 `edit`。
 - `pinned: true` 会固定展开（等价于同时 `autoHide: false`）。
 - `allowLinks`：是否允许点击预览中的 `http/https/mailto` 超链接（默认 `false`，与 🎨 设置里的「允许点击打开超链接」一致）。
+- `collapseDelay`：贴边收起延迟（毫秒）。`0` 表示立即收起，其余取值限制在 `100`–`5000`（默认 `450`）。
+- `collapseAnimMs` / `expandAnimMs`：收起 / 展开动画时长（毫秒），独立可调；取值 `0`–`1000`，`0` 表示无动画（默认 `170`）。
+- `hideHandleTitle`：`true` 时收起后的边缘细条只显示色块，不显示标题文字（默认 `false`）。
+- `handleColor`：边缘色块颜色，`#RRGGBB`（默认 `#2563eb`）。
+- `hideToolbar`：`true` 时隐藏展开状态的整个顶部标题栏（默认 `false`）；隐藏后可从托盘图标右键「外观与颜色…」/「便签设置…」重新打开对应面板。
 - 失败返回 `{ "ok": false, "error": "..." }` 与对应 HTTP 状态码；`focus` 找不到文字时返回 `200 {ok:true, found:false, count:0}`。
 
 ### curl 示例（Git Bash / macOS / Linux）

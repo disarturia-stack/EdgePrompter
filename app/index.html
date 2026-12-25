@@ -26,7 +26,8 @@
         <div class="toolbar-actions">
           <button id="btn-mode" class="tbtn" title="切换 编辑 / 预览 (Ctrl+E)">✎ 编辑</button>
           <button id="btn-find" class="tbtn" title="查找 (Ctrl+F)">🔍</button>
-          <button id="btn-style" class="tbtn" title="外观与设置">🎨</button>
+          <button id="btn-style" class="tbtn" title="外观与颜色（背景、文字、边缘色块）">🎨</button>
+          <button id="btn-settings" class="tbtn" title="设置（贴边收纳、隐私、本地 AI 接口）">⚙️</button>
           <button id="btn-new" class="tbtn" title="新建便签 (Ctrl+Alt+N)">＋</button>
           <button id="btn-more" class="tbtn" title="更多">⋯</button>
           <button id="btn-collapse" class="tbtn" title="收起为边缘细条">▤</button>
@@ -51,8 +52,9 @@
         </div>
       </main>
 
-      <!-- Style & settings panel -->
-      <aside id="settings" hidden>
+      <!-- Appearance panel (🎨): colours, transparency, typography, edge colour block -->
+      <aside id="appearance" class="settings-panel" hidden>
+        <div class="set-section">背景与文字</div>
         <div class="set-row">
           <label>背景透明度</label>
           <input id="set-opacity" type="range" min="0" max="100" step="1" />
@@ -81,26 +83,24 @@
           <input id="set-line" type="range" min="1.2" max="2.6" step="0.05" />
           <span id="set-line-val" class="set-val">1.75</span>
         </div>
-        <div class="set-row switch-row">
-          <label title="贴边后只保留细条，鼠标移过去才展开">鼠标移入才展开（自动隐藏）</label>
-          <input id="set-autohide" type="checkbox" class="switch" />
+        <div class="set-section">边缘色块</div>
+        <div class="set-row">
+          <label for="set-handle-color">边缘色块颜色</label>
+          <input id="set-handle-color" type="color" title="边缘色块颜色" />
         </div>
         <div class="set-row switch-row">
-          <label title="保持便签一直展开，不自动收回">固定展开</label>
-          <input id="set-pinned" type="checkbox" class="switch" />
+          <label for="set-handle-plain" title="收起后的边缘细条只显示色块，不显示标题文字">收起时仅显示色块（隐藏标题）</label>
+          <input id="set-handle-plain" type="checkbox" class="switch" />
         </div>
-        <div class="set-row switch-row">
-          <label title="开启后窗口不会出现在屏幕共享与录屏画面中（Windows 10 2004+）">防屏幕共享 / 录屏捕获</label>
-          <input id="set-protect" type="checkbox" class="switch" />
+        <div class="set-foot apply-foot">
+          <button id="appearance-apply-self" class="ghost-btn" title="保持默认：当前外观改动仅应用到本便签">仅应用到本便签</button>
+          <button id="appearance-apply-all" class="ghost-btn primary" title="把当前便签的外观设置（透明度、颜色、文字、边缘色块）复制到全部便签">应用到全部便签</button>
         </div>
-        <div class="set-row switch-row">
-          <label for="set-links" title="默认关闭；开启后点击预览中的 http/https/mailto 链接会用系统默认浏览器打开">允许点击打开超链接</label>
-          <input id="set-links" type="checkbox" class="switch" />
-        </div>
-        <div class="set-row switch-row">
-          <label for="set-api" title="仅监听本机 127.0.0.1 并需要 Token，供 AI 助手与脚本读取、写入、定位便签；关闭后不开放任何本地端口">本地 AI 接口（127.0.0.1:<span id="set-api-port">17890</span>）</label>
-          <input id="set-api" type="checkbox" class="switch" />
-        </div>
+      </aside>
+
+      <!-- Behaviour & system settings panel (⚙️) -->
+      <aside id="settings" class="settings-panel" hidden>
+        <div class="set-section">贴边与收纳</div>
         <div class="set-row">
           <label>吸附到屏幕边缘</label>
           <div class="edge-btns">
@@ -111,10 +111,55 @@
             <button id="btn-undock" class="ghost-btn">取消吸附</button>
           </div>
         </div>
+        <div class="set-row switch-row">
+          <label title="贴边后只保留细条，鼠标移过去才展开">鼠标移入才展开（自动隐藏）</label>
+          <input id="set-autohide" type="checkbox" class="switch" />
+        </div>
+        <div class="set-row switch-row">
+          <label title="保持便签一直展开，不自动收回">固定展开</label>
+          <input id="set-pinned" type="checkbox" class="switch" />
+        </div>
+        <div class="set-row">
+          <label for="set-collapse-delay" title="鼠标移开后多久自动收起；0 表示立即收起">收起延迟</label>
+          <input id="set-collapse-delay" type="range" min="0" max="3000" step="100" />
+          <span id="set-collapse-delay-val" class="set-val">450ms</span>
+        </div>
+        <div class="set-row">
+          <label for="set-collapse-anim" title="收起动画时长；0 表示无动画">收起动画时长</label>
+          <input id="set-collapse-anim" type="range" min="0" max="1000" step="10" />
+          <span id="set-collapse-anim-val" class="set-val">170ms</span>
+        </div>
+        <div class="set-row">
+          <label for="set-expand-anim" title="展开动画时长；0 表示无动画">展开动画时长</label>
+          <input id="set-expand-anim" type="range" min="0" max="1000" step="10" />
+          <span id="set-expand-anim-val" class="set-val">170ms</span>
+        </div>
+        <div class="set-row switch-row">
+          <label for="set-hide-toolbar" title="隐藏展开时的整个顶部标题栏（工具栏）；之后可从托盘图标右键菜单打开「外观与颜色…」/「便签设置…」">隐藏展开时的标题栏（整个工具栏）</label>
+          <input id="set-hide-toolbar" type="checkbox" class="switch" />
+        </div>
+        <div class="set-section">隐私与链接</div>
+        <div class="set-row switch-row">
+          <label title="开启后窗口不会出现在屏幕共享与录屏画面中（Windows 10 2004+）">防屏幕共享 / 录屏捕获</label>
+          <input id="set-protect" type="checkbox" class="switch" />
+        </div>
+        <div class="set-row switch-row">
+          <label for="set-links" title="默认关闭；开启后点击预览中的 http/https/mailto 链接会用系统默认浏览器打开">允许点击打开超链接</label>
+          <input id="set-links" type="checkbox" class="switch" />
+        </div>
+        <div class="set-section">本地 AI 接口</div>
+        <div class="set-row switch-row">
+          <label for="set-api" title="仅监听本机 127.0.0.1 并需要 Token，供 AI 助手与脚本读取、写入、定位便签；关闭后不开放任何本地端口">本地 AI 接口（127.0.0.1:<span id="set-api-port">17890</span>）</label>
+          <input id="set-api" type="checkbox" class="switch" />
+        </div>
         <div class="set-foot">
           <span id="char-count" class="char-count">0 字符</span>
           <button id="btn-export" class="ghost-btn">导出 .md</button>
           <button id="btn-delete" class="ghost-btn danger">删除便签</button>
+        </div>
+        <div class="set-foot apply-foot">
+          <button id="settings-apply-self" class="ghost-btn" title="保持默认：当前设置改动仅应用到本便签">仅应用到本便签</button>
+          <button id="settings-apply-all" class="ghost-btn primary" title="把当前便签的设置选项（收纳、动画、隐私与链接）复制到全部便签">应用到全部便签</button>
         </div>
       </aside>
 

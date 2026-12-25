@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('edgeNotes', {
   getState: () => ipcRenderer.invoke('note:get-state'),
+  applyAll: (scope) => ipcRenderer.invoke('note:apply-all', scope),
   update: (patch) => ipcRenderer.send('note:update', patch),
   saveContent: (content, title) => ipcRenderer.send('note:content', { content, title }),
   setMode: (mode) => ipcRenderer.send('note:mode', mode),
