@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:;" />
+  <title>提词便签</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" data-edge="none" data-collapsed="false" data-mode="preview">
+    <!-- Collapsed edge handle (only visible when docked & collapsed) -->
+    <div id="handle" title="移入展开便签">
+      <div class="handle-inner">
+        <span class="handle-dots">⋮⋮</span>
+        <span id="handle-title" class="handle-title">便签</span>
+      </div>
+    </div>
+
+    <!-- Main panel -->
+    <div id="panel">
+      <header id="toolbar">
+        <div class="drag-zone" id="drag-zone">
+          <span class="brand-dot"></span>
+          <span id="toolbar-title" class="toolbar-title">便签</span>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-mode" class="tbtn" title="切换 编辑 / 预览 (Ctrl+E)">✎ 编辑</button>
+          <button id="btn-find" class="tbtn" title="查找 (Ctrl+F)">🔍</button>
+          <button id="btn-style" class="tbtn" title="外观与颜色（背景、文字、边缘色块）">🎨</button>
+          <button id="btn-settings" class="tbtn" title="设置（贴边收纳、隐私、本地 AI 接口）">⚙️</button>
+          <button id="btn-new" class="tbtn" title="新建便签 (Ctrl+Alt+N)">＋</button>
+          <button id="btn-more" class="tbtn" title="更多">⋯</button>
+          <button id="btn-collapse" class="tbtn" title="收起为边缘细条">▤</button>
+        </div>
+      </header>
+
+      <!-- Preview search bar -->
+      <div id="findbar" class="findbar" hidden>
+        <input id="find-input" type="text" placeholder="查找文字…" spellcheck="false" />
+        <span id="find-count" class="find-count">0/0</span>
+        <button id="find-prev" class="fbtn" title="上一个 (Shift+Enter)">↑</button>
+        <button id="find-next" class="fbtn" title="下一个 (Enter)">↓</button>
+        <button id="find-close" class="fbtn" title="关闭 (Esc)">✕</button>
+      </div>
+
+      <main id="content">
+        <article id="preview" class="markdown-body" tabindex="0"></article>
+        <div id="editor" hidden></div>
+        <div id="empty-hint" class="empty-hint" hidden>
+          <div>这张便签还是空的</div>
+          <button id="empty-edit" class="ghost-btn">开始输入文字</button>
+        </div>
+      </main>
+
+      <!-- Appearance panel (🎨): colours, transparency, typography, edge colour block -->
+      <aside id="appearance" class="settings-panel" hidden>
+        <div class="set-section">背景与文字</div>
+        <div class="set-row">
+          <label>背景透明度</label>
+          <input id="set-opacity" type="range" min="0" max="100" step="1" />
+          <span id="set-opacity-val" class="set-val">90%</span>
+        </div>
+        <div class="set-row">
+          <label>背景颜色</label>
+          <div id="swatches" class="swatches"></div>
+          <input id="set-bg" type="color" title="自定义颜色" />
+        </div>
+        <div class="set-row">
+          <label>文字颜色</label>
+          <div class="seg" id="text-mode">
+            <button data-v="auto" class="seg-btn">自动</button>
+            <button data-v="dark" class="seg-btn">深色</button>
+            <button data-v="light" class="seg-btn">浅色</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>字号</label>
+          <input id="set-font" type="range" min="12" max="40" step="1" />
+          <span id="set-font-val" class="set-val">18px</span>
+        </div>
+        <div class="set-row">
+          <label>行距</label>
+          <input id="set-line" type="range" min="1.2" max="2.6" step="0.05" />
+          <span id="set-line-val" class="set-val">1.75</span>
+        </div>
+        <div class="set-section">边缘色块</div>
+        <div class="set-row">
+          <label for="set-handle-color">边缘色块颜色</label>
+          <input id="set-handle-color" type="color" title="边缘色块颜色" />
+        </div>
+        <div class="set-row switch-row">
+          <label for="set-handle-plain" title="收起后的边缘细条只显示色块，不显示标题文字">收起时仅显示色块（隐藏标题）</label>
+          <input id="set-handle-plain" type="checkbox" class="switch" />
+        </div>
+        <div class="set-foot apply-foot">
+          <button id="appearance-apply-self" class="ghost-btn" title="保持默认：当前外观改动仅应用到本便签">仅应用到本便签</button>
+          <button id="appearance-apply-all" class="ghost-btn primary" title="把当前便签的外观设置（透明度、颜色、文字、边缘色块）复制到全部便签">应用到全部便签</button>
+        </div>
+      </aside>
+
+      <!-- Behaviour & system settings panel (⚙️) -->
+      <aside id="settings" class="settings-panel" hidden>
+        <div class="set-section">贴边与收纳</div>
+        <div class="set-row">
+          <label>吸附到屏幕边缘</label>
+          <div class="edge-btns">
+            <button class="ghost-btn" data-edge="left">左</button>
+            <button class="ghost-btn" data-edge="right">右</button>
+            <button class="ghost-btn" data-edge="top">上</button>
+            <button class="ghost-btn" data-edge="bottom">下</button>
+            <button id="btn-undock" class="ghost-btn">取消吸附</button>
+          </div>
+        </div>
+        <div class="set-row switch-row">
+          <label title="贴边后只保留细条，鼠标移过去才展开">鼠标移入才展开（自动隐藏）</label>
+          <input id="set-autohide" type="checkbox" class="switch" />
+        </div>
+        <div class="set-row switch-row">
+          <label title="保持便签一直展开，不自动收回">固定展开</label>
+          <input id="set-pinned" type="checkbox" class="switch" />
+        </div>
+        <div class="set-row">
+          <label for="set-collapse-delay" title="鼠标移开后多久自动收起；0 表示立即收起">收起延迟</label>
+          <input id="set-collapse-delay" type="range" min="0" max="3000" step="100" />
+          <span id="set-collapse-delay-val" class="set-val">450ms</span>
+        </div>
+        <div class="set-row">
+          <label for="set-collapse-anim" title="收起动画时长；0 表示无动画">收起动画时长</label>
+          <input id="set-collapse-anim" type="range" min="0" max="1000" step="10" />
+          <span id="set-collapse-anim-val" class="set-val">170ms</span>
+        </div>
+        <div class="set-row">
+          <label for="set-expand-anim" title="展开动画时长；0 表示无动画">展开动画时长</label>
+          <input id="set-expand-anim" type="range" min="0" max="1000" step="10" />
+          <span id="set-expand-anim-val" class="set-val">170ms</span>
+        </div>
+        <div class="set-row switch-row">
+          <label for="set-hide-toolbar" title="隐藏展开时的整个顶部标题栏（工具栏）；之后可从托盘图标右键菜单打开「外观与颜色…」/「便签设置…」">隐藏展开时的标题栏（整个工具栏）</label>
+          <input id="set-hide-toolbar" type="checkbox" class="switch" />
+        </div>
+        <div class="set-section">隐私与链接</div>
+        <div class="set-row switch-row">
+          <label title="开启后窗口不会出现在屏幕共享与录屏画面中（Windows 10 2004+）">防屏幕共享 / 录屏捕获</label>
+          <input id="set-protect" type="checkbox" class="switch" />
+        </div>
+        <div class="set-row switch-row">
+          <label for="set-links" title="默认关闭；开启后点击预览中的 http/https/mailto 链接会用系统默认浏览器打开">允许点击打开超链接</label>
+          <input id="set-links" type="checkbox" class="switch" />
+        </div>
+        <div class="set-section">本地 AI 接口</div>
+        <div class="set-row switch-row">
+          <label for="set-api" title="仅监听本机 127.0.0.1 并需要 Token，供 AI 助手与脚本读取、写入、定位便签；关闭后不开放任何本地端口">本地 AI 接口（127.0.0.1:<span id="set-api-port">17890</span>）</label>
+          <input id="set-api" type="checkbox" class="switch" />
+        </div>
+        <div class="set-foot">
+          <span id="char-count" class="char-count">0 字符</span>
+          <button id="btn-export" class="ghost-btn">导出 .md</button>
+          <button id="btn-delete" class="ghost-btn danger">删除便签</button>
+        </div>
+        <div class="set-foot apply-foot">
+          <button id="settings-apply-self" class="ghost-btn" title="保持默认：当前设置改动仅应用到本便签">仅应用到本便签</button>
+          <button id="settings-apply-all" class="ghost-btn primary" title="把当前便签的设置选项（收纳、动画、隐私与链接）复制到全部便签">应用到全部便签</button>
+        </div>
+      </aside>
+
+      <!-- More menu -->
+      <div id="more-menu" class="popup-menu" hidden>
+        <button data-act="new">新建便签</button>
+        <button data-act="import">导入 Markdown…</button>
+        <button data-act="export">导出为 Markdown…</button>
+        <button data-act="copy-prompt">复制 AI 提词稿提示词</button>
+        <button data-act="data">打开数据文件夹</button>
+        <hr />
+        <button data-act="quit">退出提词便签</button>
+      </div>
+
+      <!-- Resize handles -->
+      <div class="rz rz-n" data-dir="n"></div>
+      <div class="rz rz-s" data-dir="s"></div>
+      <div class="rz rz-e" data-dir="e"></div>
+      <div class="rz rz-w" data-dir="w"></div>
+      <div class="rz rz-ne" data-dir="ne"></div>
+      <div class="rz rz-nw" data-dir="nw"></div>
+      <div class="rz rz-se" data-dir="se"></div>
+      <div class="rz rz-sw" data-dir="sw"></div>
+      <div id="size-grip" title="拖动调整大小"></div>
+      <div id="toast" class="toast" hidden></div>
+    </div>
+  </div>
+  <script src="preload-tauri.js"></script>
+  <script src="bundle.js"></script>
+</body>
+</html>

@@ -6,3 +6,15 @@ release/
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Language experiment artifacts
+experiments/_tools/mingw64/
+experiments/**/target/
+experiments/**/bin/
+experiments/**/test-data/
+experiments/**/bench-data/
+experiments/**/drag-data/
+experiments/**/release-test/
+experiments/baseline-electron/data/
+experiments/baseline-electron/userdata/
+experiments/wpf-baseline/*.exe
